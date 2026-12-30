@@ -1,88 +1,131 @@
 import json
-import random
 from pathlib import Path
-import pandas as pd
 import matplotlib.pyplot as plt
+import pandas as pd
 from PIL import Image
 
 DATA_DIR = Path("data/text_json_final")
-IMG_DIR = Path("data/dataset_image")
-OUT_DIR = Path("results")
-OUT_DIR.mkdir(parents=True, exist_ok=True)
+IMAGE_DIR = Path("data/dataset_image")
+OUTPUT_DIR = Path("results")
+SPLITS = ("train", "valid", "test")
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", "")
+SAMPLES_PER_CLASS = 3
+MAX_CAPTION_LENGTH = 75
+SEED = 15
 
 
 def load_split(split_name: str) -> pd.DataFrame:
-    path = DATA_DIR / f"{split_name}.json"
-    with open(path, "r", encoding="utf-8") as f:
-        raw = json.load(f)
+    json_path = DATA_DIR / f"{split_name}.json"
+    with open(json_path, "r", encoding="utf-8") as file:
+        raw_data = json.load(file)
 
-    # Print raw schema once so you know exact keys for Phase 1
-    if split_name == "train":
-        sample_item = raw[0] if isinstance(raw, list) else next(iter(raw.values()))
-        print(f"[Schema check] type={type(raw).__name__}, keys={list(sample_item.keys())}")
-        print(f"[Sample entry] {sample_item}\n")
-
-    records = raw if isinstance(raw, list) else list(raw.values())
-    df = pd.DataFrame(records)
-    df["split"] = split_name
-    return df
+    records = raw_data if isinstance(raw_data, list) else list(raw_data.values())
+    dataframe = pd.DataFrame(records)
+    dataframe["split"] = split_name
+    return dataframe
 
 
-def find_image_path(image_id) -> Path | None:
+def print_schema_preview(dataframe: pd.DataFrame) -> None:
+    sample_record = dataframe.drop(columns=["split"]).iloc[0].to_dict()
+    print(f"[Schema check] keys={list(sample_record.keys())}")
+    print(f"[Sample entry] {sample_record}\n")
+
+
+def find_image_path(image_id: int | str) -> Path | None:
     stem = str(image_id)
-    for ext in (".jpg", ".jpeg", ".png", ""):
-        candidate = IMG_DIR / f"{stem}{ext}"
+    for extension in IMAGE_EXTENSIONS:
+        candidate = IMAGE_DIR / f"{stem}{extension}"
         if candidate.is_file():
             return candidate
     return None
 
 
-def main():
-    splits = {s: load_split(s) for s in ("train", "valid", "test")}
-    all_df = pd.concat(splits.values(), ignore_index=True)
-
-    # Identify exact column names flexibly
-    text_col = "text" if "text" in all_df.columns else all_df.columns[1]
-    img_col = "image_id" if "image_id" in all_df.columns else "id"
-    label_col = "label"
-
+def print_split_summary(splits: dict[str, pd.DataFrame], label_column: str) -> None:
     print("=== Split Sizes & Class Balance ===")
-    for name, df in splits.items():
-        counts = df[label_col].value_counts().sort_index().to_dict()
-        pos_pct = (df[label_col] == 1).mean() * 100
-        print(f"{name:5s} | total={len(df):6d} | labels={counts} | sarcastic={pos_pct:.2f}%")
+    for split_name, dataframe in splits.items():
+        label_counts = dataframe[label_column].value_counts().sort_index().to_dict()
+        sarcastic_pct = (dataframe[label_column] == 1).mean() * 100
+        print(
+            f"{split_name:5s} | total={len(dataframe):6d} | "
+            f"labels={label_counts} | sarcastic={sarcastic_pct:.2f}%"
+        )
 
+
+def print_text_length_summary(dataframe: pd.DataFrame, text_column: str) -> None:
     print("\n=== Text Length (Word Count) ===")
-    word_lens = all_df[text_col].astype(str).str.split().str.len()
-    print(word_lens.describe(percentiles=[0.5, 0.9, 0.95, 0.99]).round(2))
+    word_counts = dataframe[text_column].astype(str).str.split().str.len()
+    print(word_counts.describe(percentiles=[0.5, 0.9, 0.95, 0.99]).round(2))
 
-    # Check image availability on disk
-    all_df["img_path"] = all_df[img_col].apply(find_image_path)
-    missing = all_df["img_path"].isna().sum()
-    print(f"\n=== Image Check ===")
-    print(f"Found: {len(all_df) - missing} / {len(all_df)} | Missing: {missing}")
 
-    # Plot 4 sarcastic + 4 non-sarcastic random training examples
-    train_valid = all_df[(all_df["split"] == "train") & (all_df["img_path"].notna())]
-    sarc = train_valid[train_valid[label_col] == 1].sample(4, random_state=42)
-    nonsarc = train_valid[train_valid[label_col] == 0].sample(4, random_state=42)
+def print_image_availability(dataframe: pd.DataFrame) -> None:
+    total_count = len(dataframe)
+    missing_count = dataframe["image_path"].isna().sum()
+    found_count = total_count - missing_count
+    print("\n=== Image Check ===")
+    print(f"Found: {found_count} / {total_count} | Missing: {missing_count}")
 
-    fig, axes = plt.subplots(2, 4, figsize=(16, 8))
-    for row, (group, title_prefix) in enumerate([(sarc, "Sarcastic (1)"), (nonsarc, "Non-Sarcastic (0)")]):
-        for col, (_, item) in enumerate(group.iterrows()):
-            ax = axes[row, col]
-            img = Image.open(item["img_path"]).convert("RGB")
-            ax.imshow(img)
-            caption = str(item[text_col])
-            if len(caption) > 75:
-                caption = caption[:72] + "..."
-            ax.set_title(f"{title_prefix}\n{caption}", fontsize=9, wrap=True)
-            ax.axis("off")
 
-    plt.tight_layout()
-    out_path = OUT_DIR / "eda_samples.png"
-    plt.savefig(out_path, dpi=150)
-    print(f"\nSaved visual sample grid to: {out_path}")
+def truncate_caption(text: str, max_length: int = MAX_CAPTION_LENGTH) -> str:
+    if len(text) <= max_length:
+        return text
+    return f"{text[:max_length - 3]}..."
+
+
+def save_sample_grid(
+    dataframe: pd.DataFrame,
+    text_column: str,
+    label_column: str,
+    output_path: Path,
+    seed: int = SEED,
+) -> None:
+    eligible = dataframe[(dataframe["split"] == "train") & (dataframe["image_path"].notna())]
+    sarcastic_samples = eligible[eligible[label_column] == 1].sample(
+        SAMPLES_PER_CLASS, random_state=seed
+    )
+    non_sarcastic_samples = eligible[eligible[label_column] == 0].sample(
+        SAMPLES_PER_CLASS, random_state=seed
+    )
+
+    sample_groups = (
+        ("Sarcastic (1)", sarcastic_samples),
+        ("Non-Sarcastic (0)", non_sarcastic_samples),
+    )
+
+    figure, axes = plt.subplots(2, SAMPLES_PER_CLASS, figsize=(16, 8))
+    for row_index, (title_prefix, group) in enumerate(sample_groups):
+        for col_index, (_, row) in enumerate(group.iterrows()):
+            axis = axes[row_index, col_index]
+            with Image.open(row["image_path"]) as image:
+                axis.imshow(image.convert("RGB"))
+            caption = truncate_caption(str(row[text_column]))
+            axis.set_title(f"{title_prefix}\n{caption}", fontsize=9, wrap=True)
+            axis.axis("off")
+
+    figure.tight_layout()
+    figure.savefig(output_path, dpi=150)
+    plt.close(figure)
+    print(f"\nSaved visual sample grid to: {output_path}")
+
+
+def main() -> None:
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    splits = {split_name: load_split(split_name) for split_name in SPLITS}
+    full_dataset = pd.concat(splits.values(), ignore_index=True)
+
+    text_column = "text"
+    image_id_column = "image_id"
+    label_column = "label"
+
+    print_schema_preview(splits["train"])
+    print_split_summary(splits, label_column)
+    print_text_length_summary(full_dataset, text_column)
+
+    full_dataset["image_path"] = full_dataset[image_id_column].apply(find_image_path)
+    print_image_availability(full_dataset)
+
+    output_path = OUTPUT_DIR / "eda_samples.png"
+    save_sample_grid(full_dataset, text_column, label_column, output_path, seed=SEED)
 
 
 if __name__ == "__main__":

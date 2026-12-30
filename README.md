@@ -20,6 +20,8 @@ data/
 └── dataset_image/     # Unzipped .jpg images from dataset_image.zip/.z01-.z03
 ```
 
+![Sample posts from MMSD2.0](results/eda_samples.png)
+
 ## Reference
 
 Qin, L., Huang, S., Chen, Q., Cai, C., Zhang, Y., Liang, B., Che, W., & Xu, R. (2023). *MMSD2.0: Towards a Reliable Multi-modal Sarcasm Detection System.* Findings of ACL 2023.
