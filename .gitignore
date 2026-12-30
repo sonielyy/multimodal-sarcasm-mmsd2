@@ -1,0 +1,21 @@
+# Heavy dataset & archives
+data/
+*.zip
+*.z01
+*.z02
+*.z03
+
+# Virtual environment
+.venv/
+
+# Python cache & IDE files
+__pycache__/
+*.pyc
+.idea/
+
+# Model checkpoints & logs
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.log
